@@ -1,0 +1,5 @@
+{
+  "name": "winter-theme",
+  "owner": { "name": "flyingsteps11" },
+  "plugins": [{ "name": "winter-theme", "source": "./", "description": "Новогодняя тема для Claude: тайга с северным сиянием и талисман Клодик над полем ввода" }]
+}
