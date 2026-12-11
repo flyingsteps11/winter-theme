@@ -17,6 +17,8 @@ export type Snow = {
   fresh: boolean
   scarf?: string
   melt?: boolean
+  // спокойный вариант: занавесы сияния и отражение не анимируются (сияние рисует GPU сверху)
+  calm?: boolean
   tree?: { count: number; fresh: boolean }
 }
 const NO_SNOW: Snow = { balls: 0, fresh: false }
@@ -38,39 +40,44 @@ function rng(seed: number) {
 
 const r1 = (n: number) => Math.round(n * 10) / 10
 
+// CSS собирается из кусков: в SVG попадает только то, что нужно в этом состоянии
+// (снеговики, елка, снежок, салют и волна рисуют свои правила только когда есть).
+// Светлые правила каждого куска копятся в один блок @media в конце.
 // Периоды дыхания занавесов, секунды: простые числа, общее кратное огромно,
-// поэтому узор не повторяется на глаз. Отражение на льду дышит с первым слоем
-const CSS = `
-.k1{stop-color:#040b18}.k2{stop-color:#0c1f3c}.k3{stop-color:#1b3658}
+// поэтому узор не повторяется на глаз. Отражение на льду дышит с первым слоем.
+type Css = { base: string; light?: string }
+
+const CORE: Css = {
+  base: `.k1{stop-color:#040b18}.k2{stop-color:#0c1f3c}.k3{stop-color:#1b3658}
 .hill{fill:#0f2440}.far{fill:#123149}.near{fill:#0a1c2b}.cap{fill:#dce8f4;opacity:.85}
 .ground{fill:url(#ground)}.g1{stop-color:#5d7a9b}.g2{stop-color:#2a4366}.river{fill:#9cbcdb;opacity:.35}.ice{stroke:#e8f2fb;stroke-width:2;opacity:.35;fill:none}
 .log{fill:#3b2416}.logl{stroke:#2a180d;stroke-width:3}.roof{fill:#e9f1f9}.door{fill:#24150c}
 .st{fill:#ffffff}.wire{stroke:#3a4a40;stroke-width:2;fill:none}.smoke{fill:#c9d6e3}.moon{opacity:1}
-.stars{opacity:1}.sun{display:none}
-.xt{fill:#13453b}.xk{fill:#3b2a1a}.o0{fill:#f2c230;stroke:#f2c230}.o1{fill:#e23a4a;stroke:#e23a4a}.o2{fill:#36d07a;stroke:#36d07a}.o3{fill:#4a86f0;stroke:#4a86f0}.o4{fill:#ffe2a8;stroke:#ffe2a8}
-.o0,.o1,.o2,.o3,.o4{stroke-opacity:.35;stroke-width:5}.tsr{fill:#f2c230;stroke:#fff3b0;stroke-width:1.5}.tg{stroke:#e8d9a0;stroke-width:1.6;fill:none;opacity:.85}
-.tk{animation:tk 4s ease-in-out infinite}.t1{animation-delay:-.7s}.t2{animation-delay:-1.4s}.t3{animation-delay:-2.1s}.t4{animation-delay:-2.8s}.t5{animation-delay:-3.4s}
-@keyframes tk{0%,100%{opacity:1}50%{opacity:.35}}
-.ofr{transform-box:fill-box;transform-origin:center;animation:ofr 1.4s ease-out 1 both}
-@keyframes ofr{from{opacity:0;transform:scale(.3)}}
-@media (prefers-reduced-motion: reduce){.tk,.ofr{animation:none}}
-.smb{fill:url(#sn);stroke-width:1.2}.co{stroke:#2a2f38;stroke-width:4.4;stroke-linecap:round}.tw2{stroke:#6b4a2b;stroke-width:2.6;stroke-linecap:round;fill:none}.mo{stroke:#2a2f38;stroke-width:1.4;fill:none}
-.n1{stop-color:#f6fbff}.n2{stop-color:#d9e7f6}.n3{stop-color:#9db4d2}.sbo{stroke:#7f98b8;stroke-opacity:.5}.ssh{fill:#0a1c2b;opacity:.28}
-.aura{opacity:.55}
-.aur-w{opacity:.85;animation:up 2.5s ease-out both}
-.aur-m{opacity:.9;animation:up 2.5s ease-out both}
-@keyframes up{from{opacity:.55}}
-@media (prefers-color-scheme: light){
-.k1{stop-color:#8fbbe8}.k2{stop-color:#e3e6f2}.k3{stop-color:#f8d2c2}
+.stars{opacity:1}.sq{stroke:#ffffff;stroke-linecap:round}.sun{display:none}.xt{fill:#13453b}.xk{fill:#3b2a1a}
+.aura{opacity:.55}`,
+  light: `.k1{stop-color:#8fbbe8}.k2{stop-color:#e3e6f2}.k3{stop-color:#f8d2c2}
 .hill{fill:#b3cbe2}.far{fill:#6d91ab}.near{fill:#3d647e}.g1{stop-color:#f3f8fc}.g2{stop-color:#e1ebf5}.river{fill:#a9c8e4;opacity:.6}
 .stars,.moon,.aura,.shoot{display:none}.sun{display:block}
-.smoke{fill:#8399ae}.wire{stroke:#41513f}
-.xt{fill:#3f7d78}.n1{stop-color:#ffffff}.n2{stop-color:#eef4fa}.n3{stop-color:#a6bfd9}.sbo{stroke:#5f84a8;stroke-opacity:.95}.ssh{fill:#3d647e;opacity:.3}
-.sbd.sbl{fill:#e0954f}.sbs.sbt{fill:url(#sbtd)}
+.smoke{fill:#8399ae}.wire{stroke:#41513f}.xt{fill:#3f7d78}`,
 }
-.tw{animation:tw 5s ease-in-out infinite}
+
+// Живое всегда: мерцание нескольких звезд, окно, дым, гирлянда избушки, редкая падающая звезда
+const LIVE: Css = {
+  base: `.tw{animation:tw 5s ease-in-out infinite}.dl0{animation-delay:-.6s}.dl1{animation-delay:-1.7s}.dl2{animation-delay:-2.6s}.dl3{animation-delay:-3.5s}.dl4{animation-delay:-4.4s}
 @keyframes tw{0%,100%{opacity:.95}50%{opacity:.2}}
-.cu{transform-box:fill-box;transform-origin:50% 100%}
+.shoot{opacity:0;animation:shoot 85s linear -68s infinite}
+@keyframes shoot{0%,98.4%{transform:translateX(0);opacity:0}98.8%{opacity:1}100%{transform:translateX(300px);opacity:0}}
+.win{animation:flick 3.4s ease-in-out infinite}
+@keyframes flick{0%,100%{opacity:1}45%{opacity:.78}60%{opacity:.92}}
+.smoke{transform-box:fill-box;transform-origin:center;opacity:0;animation:rise 7s ease-out infinite}
+@keyframes rise{0%{transform:translate(0,0) scale(.5);opacity:.45}100%{transform:translate(-30px,-120px) scale(1.8);opacity:0}}
+.bl{animation:blink 5s ease-in-out infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.5}}`,
+}
+
+// Дыхание занавесов сияния и отражения на льду: не нужно, когда сверху сияние рисует GPU
+const AURA_ANIM: Css = {
+  base: `.cu{transform-box:fill-box;transform-origin:50% 100%}
 .b1{animation:b1 41s ease-in-out infinite}
 .b2{animation:b2 59s ease-in-out infinite}
 .b3{animation:b3 73s ease-in-out infinite}
@@ -80,22 +87,26 @@ const CSS = `
 @keyframes b3{0%,100%{transform:translateX(-8px) scaleY(.92);opacity:.55}50%{transform:translateX(12px) scaleY(1.2);opacity:.88}}
 @keyframes b4{0%,100%{transform:translateX(6px) scaleY(1.12);opacity:.48}50%{transform:translateX(-10px) scaleY(.9);opacity:.78}}
 .rf{animation:rf 41s ease-in-out infinite}
-@keyframes rf{0%,100%{opacity:.5}50%{opacity:1}}
-.wave{opacity:0;animation:wave 4s ease-in-out 1 forwards}
-@keyframes wave{0%{transform:translateX(-450px);opacity:0}18%{opacity:1}82%{opacity:1}100%{transform:translateX(2050px);opacity:0}}
-.shoot{opacity:0;animation:shoot 85s linear -68s infinite}
-@keyframes shoot{0%,98.4%{transform:translateX(0);opacity:0}98.8%{opacity:1}100%{transform:translateX(300px);opacity:0}}
-.win{animation:flick 3.4s ease-in-out infinite}
-@keyframes flick{0%,100%{opacity:1}45%{opacity:.78}60%{opacity:.92}}
-.smoke{transform-box:fill-box;transform-origin:center;opacity:0;animation:rise 7s ease-out infinite}
-@keyframes rise{0%{transform:translate(0,0) scale(.5);opacity:.45}100%{transform:translate(-30px,-120px) scale(1.8);opacity:0}}
-.bl{animation:blink 5s ease-in-out infinite}
-@keyframes blink{0%,100%{opacity:1}50%{opacity:.5}}
+@keyframes rf{0%,100%{opacity:.5}50%{opacity:1}}`,
+}
+
+const UP = `@keyframes up{from{opacity:.55}}`
+const WORKING: Css = { base: `.aur-w{opacity:.85;animation:up 2.5s ease-out both}\n${UP}` }
+const MIDNIGHT: Css = {
+  base: `.aur-m{opacity:.9;animation:up 2.5s ease-out both}\n${UP}
 .boom{opacity:0;transform-origin:0 0;animation:boom 1.9s ease-out infinite}
-@keyframes boom{0%{transform:scale(.08);opacity:1}70%{transform:scale(1);opacity:1}100%{transform:scale(1.15);opacity:0}}
-.sp{opacity:0;transform-origin:0 0;animation:spark 1.6s ease-out 1 forwards}
-@keyframes spark{0%{transform:scale(.3) rotate(-20deg);opacity:0}25%{opacity:.95}100%{transform:scale(1.1) rotate(15deg);opacity:0}}
-.sbx{animation:sbx 1.2s linear 1 both}
+@keyframes boom{0%{transform:scale(.08);opacity:1}70%{transform:scale(1);opacity:1}100%{transform:scale(1.15);opacity:0}}`,
+}
+const DONE: Css = {
+  base: `.wave{opacity:0;animation:wave 4s ease-in-out 1 forwards}
+@keyframes wave{0%{transform:translateX(-450px);opacity:0}18%{opacity:1}82%{opacity:1}100%{transform:translateX(2050px);opacity:0}}`,
+}
+const SPARK: Css = {
+  base: `.sp{opacity:0;transform-origin:0 0;animation:spark 1.6s ease-out 1 forwards}
+@keyframes spark{0%{transform:scale(.3) rotate(-20deg);opacity:0}25%{opacity:.95}100%{transform:scale(1.1) rotate(15deg);opacity:0}}`,
+}
+const SNOWBALL_CSS: Css = {
+  base: `.sbx{animation:sbx 1.2s linear 1 both}
 .sby{animation:sby 1.2s cubic-bezier(.25,.75,.45,1) 1 both}
 @keyframes sbx{from{transform:translateX(0)}to{transform:translateX(-480px)}}
 @keyframes sby{0%{transform:translateY(0);opacity:1}92%{opacity:1}100%{transform:translateY(-650px);opacity:0}}
@@ -105,27 +116,64 @@ const CSS = `
 @keyframes sbk{0%{transform:scale(.2);opacity:0}30%{opacity:.9}100%{transform:scale(1.3);opacity:0}}
 .sbs{opacity:0;animation:sbs 1.1s ease-in 1.45s 1 both}
 @keyframes sbs{0%{transform:translateX(0);opacity:0}15%{opacity:1}100%{transform:translateX(420px);opacity:0}}
-.spop{transform-box:fill-box;transform-origin:center bottom;animation:spop .9s cubic-bezier(.2,1.3,.4,1) 1.5s 1 both}
-@keyframes spop{0%{transform:translateY(-30px) scale(.2) rotate(-40deg);opacity:0}55%{opacity:1}100%{transform:translateY(0) scale(1) rotate(0);opacity:1}}
-.smelt{animation:smelt 1.1s ease-in .2s 1 both}
-@keyframes smelt{0%{opacity:1}100%{opacity:0}}
-@media (prefers-reduced-motion: reduce){.spop{animation:none}.smelt{animation:none;opacity:0}}
-.sbb{fill:#ffffff;stroke:#9db8d6;stroke-width:1.5}.sbl{fill:#ffffff}.sbt{fill:url(#sbt)}
-`
+.sbb{fill:#ffffff;stroke:#9db8d6;stroke-width:1.5}.sbl{fill:#ffffff}.sbt{fill:url(#sbt)}`,
+  light: `.sbd.sbl{fill:#e0954f}.sbs.sbt{fill:url(#sbtd)}`,
+}
+const SNOWMEN_CSS: Css = {
+  base: `.smb{fill:url(#sn);stroke-width:1.2}.co{stroke:#2a2f38;stroke-width:4.4;stroke-linecap:round}.tw2{stroke:#6b4a2b;stroke-width:2.6;stroke-linecap:round;fill:none}.mo{stroke:#2a2f38;stroke-width:1.4;fill:none}
+.n1{stop-color:#f6fbff}.n2{stop-color:#d9e7f6}.n3{stop-color:#9db4d2}.sbo{stroke:#7f98b8;stroke-opacity:.5}.ssh{fill:#0a1c2b;opacity:.28}`,
+  light: `.n1{stop-color:#ffffff}.n2{stop-color:#eef4fa}.n3{stop-color:#a6bfd9}.sbo{stroke:#5f84a8;stroke-opacity:.95}.ssh{fill:#3d647e;opacity:.3}`,
+}
+const SPOP: Css = {
+  base: `.spop{transform-box:fill-box;transform-origin:center bottom;animation:spop .9s cubic-bezier(.2,1.3,.4,1) 1.5s 1 both}
+@keyframes spop{0%{transform:translateY(-30px) scale(.2) rotate(-40deg);opacity:0}55%{opacity:1}100%{transform:translateY(0) scale(1) rotate(0);opacity:1}}`,
+}
+const SMELT: Css = {
+  base: `.smelt{animation:smelt 1.1s ease-in .2s 1 both}
+@keyframes smelt{0%{opacity:1}100%{opacity:0}}`,
+}
+const ORN: Css = {
+  base: `.o0{fill:#f2c230;stroke:#f2c230}.o1{fill:#e23a4a;stroke:#e23a4a}.o2{fill:#36d07a;stroke:#36d07a}.o3{fill:#4a86f0;stroke:#4a86f0}.o4{fill:#ffe2a8;stroke:#ffe2a8}
+.o0,.o1,.o2,.o3,.o4{stroke-opacity:.35;stroke-width:5}`,
+}
+const TSTAR: Css = { base: `.tsr{fill:#f2c230;stroke:#fff3b0;stroke-width:1.5}` }
+const TFULL: Css = {
+  base: `.tg{stroke:#e8d9a0;stroke-width:1.6;fill:none;opacity:.85}
+.tk{animation:tk 4s ease-in-out infinite}.t1{animation-delay:-.7s}.t2{animation-delay:-1.4s}.t3{animation-delay:-2.1s}.t4{animation-delay:-2.8s}.t5{animation-delay:-3.4s}
+@keyframes tk{0%,100%{opacity:1}50%{opacity:.35}}`,
+}
+const OFR: Css = {
+  base: `.ofr{transform-box:fill-box;transform-origin:center;animation:ofr 1.4s ease-out 1 both}
+@keyframes ofr{from{opacity:0;transform:scale(.3)}}`,
+}
 
+function buildCss(parts: readonly (Css | false)[], reduced: readonly string[]): string {
+  let base = ''
+  let light = ''
+  for (const p of parts) {
+    if (p === false) continue
+    base += `${p.base}\n`
+    if (p.light !== undefined) light += `${p.light}\n`
+  }
+  if (reduced.length > 0) base += `@media (prefers-reduced-motion: reduce){${reduced.join('')}}\n`
+  // светлые правила идут после всех базовых, чтобы перекрывать их
+  return `${base}@media (prefers-color-scheme: light){\n${light}}\n`
+}
 
 // Ель из трех ярусов и снежные шапки на каждом
+// Координаты деревьев округляются до целых: на глаз незаметно, а разметка короче
+const r0 = Math.round
 function tree(x: number, base: number, h: number): { body: string; caps: string } {
   const w = h * 0.42
-  let body = `M${r1(x - 3)} ${r1(base)}h6v${r1(-h * 0.12)}h-6Z`
+  let body = `M${r0(x - 3)} ${r0(base)}h6v${r0(-h * 0.12)}h-6Z`
   let caps = ''
   for (let i = 0; i < 3; i++) {
     const top = base - h + i * h * 0.26
     const bottom = base - h * 0.1 - (2 - i) * h * 0.22
     const half = w * (0.55 + i * 0.22)
-    body += `M${r1(x)} ${r1(top)}L${r1(x + half)} ${r1(bottom)}L${r1(x - half)} ${r1(bottom)}Z`
+    body += `M${r0(x)} ${r0(top)}L${r0(x + half)} ${r0(bottom)}L${r0(x - half)} ${r0(bottom)}Z`
     const ch = (bottom - top) * 0.22
-    caps += `M${r1(x)} ${r1(top)}L${r1(x + half * 0.3)} ${r1(top + ch)}L${r1(x)} ${r1(top + ch * 0.75)}L${r1(x - half * 0.3)} ${r1(top + ch)}Z`
+    caps += `M${r0(x)} ${r0(top)}L${r0(x + half * 0.3)} ${r0(top + ch)}L${r0(x)} ${r0(top + ch * 0.75)}L${r0(x - half * 0.3)} ${r0(top + ch)}Z`
   }
   return { body, caps }
 }
@@ -144,22 +192,48 @@ function forest(seed: number, ranges: readonly (readonly [number, number])[], ba
   return { body, caps }
 }
 
+// Звезды: то же поле из 70 звезд, но мерцают только 16 (самые крупные, разнесенные по небу),
+// остальные неподвижны и нарисованы пачками по размеру одним путем с круглыми концами
 function stars(): string {
   const rand = rng(11)
-  let out = ''
+  const all: { x: number; y: number; r: number; d: number }[] = []
   for (let i = 0; i < 70; i++) {
-    const x = r1(rand() * VW)
-    const y = r1(rand() * 520)
-    const r = r1(0.8 + rand() * 1.6)
-    const d = r1(rand() * 5)
-    out += `<circle class="st tw" cx="${x}" cy="${y}" r="${r}" style="animation-delay:-${d}s"/>`
+    all.push({ x: r1(rand() * VW), y: r1(rand() * 520), r: r1(0.8 + rand() * 1.6), d: Math.floor(rand() * 5) })
   }
-  return out
+  // мерцающие: по убыванию размера, не ближе 140 единиц друг к другу
+  const order = all.map((_, i) => i).sort((p, q) => (all[q]?.r ?? 0) - (all[p]?.r ?? 0) || p - q)
+  const twinkle = new Set<number>()
+  for (const i of order) {
+    const st = all[i]
+    if (st === undefined || twinkle.size >= 16) continue
+    const far = [...twinkle].every(j => {
+      const o = all[j]
+      return o === undefined || Math.hypot(o.x - st.x, o.y - st.y) >= 140
+    })
+    if (far) twinkle.add(i)
+  }
+  for (const i of order) if (twinkle.size < 16) twinkle.add(i)
+  let live = ''
+  const still = new Map<number, string>()
+  all.forEach((st, i) => {
+    if (twinkle.has(i)) {
+      live += `<circle class="st tw dl${st.d}" cx="${st.x}" cy="${st.y}" r="${st.r}"/>`
+    } else {
+      const w = Math.round(st.r * 10) / 5 // толщина круглого штриха: диаметр, шаг 0,2
+      const key = Math.round(w * 5)
+      still.set(key, `${still.get(key) ?? ''}M${r0(st.x)} ${r0(st.y)}h.1`)
+    }
+  })
+  let out = ''
+  for (const [key, d] of still) out += `<path class="sq" stroke-width="${key / 5}" d="${d}"/>`
+  return out + live
 }
 
 // Занавес сияния: волнистый нижний край, неровный верх. Заливка - вертикальный
 // градиент (зеленый низ, бирюза, фиолетовая дымка вверху), размывается группой
-function curtain(seed: number, base: number, h: number, amp: number, cls: string): string {
+const CALM_OPACITY: Record<string, number> = { b1: 0.9, b2: 0.75, b3: 0.72, b4: 0.63 }
+
+function curtain(seed: number, base: number, h: number, amp: number, cls: string, calm: boolean): string {
   const rand = rng(seed)
   const bot: string[] = []
   const top: string[] = []
@@ -175,9 +249,11 @@ function curtain(seed: number, base: number, h: number, amp: number, cls: string
     const yb = base + Math.sin(x / 230 + seed) * amp + Math.sin(x / 90 + seed * 2) * amp * 0.35 + 8
     const fh = h * (0.3 + rand() * 0.7)
     const fw = r1(22 + rand() * 30)
-    folds += `<rect x="${r1(x)}" y="${r1(yb - fh)}" width="${fw}" height="${r1(fh)}" fill="url(#aur)" opacity="${r1(0.35 + rand() * 0.4)}"/>`
+    folds += `<rect x="${r0(x)}" y="${r0(yb - fh)}" width="${r0(fw)}" height="${r0(fh)}" opacity="${r1(0.35 + rand() * 0.4)}"/>`
   }
-  return `<g class="cu ${cls}"><path fill="url(#aur)" d="M${bot.join('L')}L${top.reverse().join('L')}Z"/>${folds}</g>`
+  // спокойный вариант (сияние рисует GPU): без дыхания, на средней яркости занавеса
+  const head = calm ? `<g opacity="${CALM_OPACITY[cls] ?? 0.7}" fill="url(#aur)">` : `<g class="cu ${cls}" fill="url(#aur)">`
+  return `${head}<path d="M${bot.join('L')}L${top.reverse().join('L')}Z"/>${folds}</g>`
 }
 
 function burst(cx: number, cy: number, color: string, delay: number, rays: number, len: number, cls: string): string {
@@ -251,22 +327,26 @@ const SKY =
   `<g transform="translate(1010 150) rotate(21)"><rect class="shoot" x="-150" y="0" width="150" height="2" rx="1" fill="url(#tail)"/></g>`
 
 // Сияние: четыре занавеса разной высоты, самый дальний и высокий рисуется первым
-const AURORA =
+const aurora = (calm: boolean) =>
   `<g filter="url(#blur)">` +
-  curtain(19, 350, 190, 25, 'b4') +
-  curtain(7, 410, 260, 35, 'b2') +
-  curtain(3, 470, 330, 40, 'b1') +
-  curtain(13, 520, 230, 30, 'b3') +
+  curtain(19, 350, 190, 25, 'b4', calm) +
+  curtain(7, 410, 260, 35, 'b2', calm) +
+  curtain(3, 470, 330, 40, 'b1', calm) +
+  curtain(13, 520, 230, 30, 'b3', calm) +
   `</g>`
+const AURORA = aurora(false)
+const AURORA_CALM = aurora(true)
 
 // Луна рисуется поверх сияния (иначе она зеленеет), но за холмами и лесом
 const MOON =
   `<g class="moon"><circle cx="250" cy="380" r="30" fill="#f3efd8"/><circle cx="240" cy="372" r="6" fill="#e2dcc0"/><circle cx="262" cy="392" r="4" fill="#e2dcc0"/></g>`
 
 // Холодный зеленоватый отсвет на льду реки и на снегу, дышит вместе с первым слоем
-const REFLECT =
-  `<ellipse class="rf" cx="800" cy="888" rx="780" ry="44" fill="url(#rg)"/>` +
-  `<ellipse class="rf" cx="800" cy="965" rx="300" ry="48" fill="url(#rg)"/>`
+const reflect = (calm: boolean) =>
+  `<ellipse${calm ? ' opacity=".75"' : ' class="rf"'} cx="800" cy="888" rx="780" ry="44" fill="url(#rg)"/>` +
+  `<ellipse${calm ? ' opacity=".75"' : ' class="rf"'} cx="800" cy="965" rx="300" ry="48" fill="url(#rg)"/>`
+const REFLECT = reflect(false)
+const REFLECT_CALM = reflect(true)
 
 const LAND =
   `<path class="hill" d="M0 760Q220 690 470 742T960 735T1600 722V1000H0Z"/>` +
@@ -282,7 +362,6 @@ const DEFS =
   `<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="k1"/><stop offset=".55" class="k2"/><stop offset=".8" class="k3"/><stop offset="1" class="k3"/></linearGradient>` +
   `<linearGradient id="aur" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7b6cf0" stop-opacity="0"/><stop offset=".3" stop-color="#7b6cf0" stop-opacity=".45"/><stop offset=".6" stop-color="#29c7d6" stop-opacity=".7"/><stop offset=".88" stop-color="#2be38a" stop-opacity="1"/><stop offset="1" stop-color="#2be38a" stop-opacity=".85"/></linearGradient>` +
   `<linearGradient id="tail" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#ffffff" stop-opacity=".95"/></linearGradient>` +
-  `<radialGradient id="wv"><stop offset="0" stop-color="#d8fff0" stop-opacity=".9"/><stop offset=".5" stop-color="#7ff5c8" stop-opacity=".45"/><stop offset="1" stop-color="#7ff5c8" stop-opacity="0"/></radialGradient>` +
   `<radialGradient id="rg"><stop offset="0" stop-color="#3dffa0" stop-opacity=".75"/><stop offset=".6" stop-color="#29c7d6" stop-opacity=".3"/><stop offset="1" stop-color="#29c7d6" stop-opacity="0"/></radialGradient>` +
   `<radialGradient id="sunhalo"><stop offset=".12" stop-color="#fff0cf" stop-opacity=".9"/><stop offset=".4" stop-color="#ffc9a0" stop-opacity=".4"/><stop offset="1" stop-color="#ffb4a0" stop-opacity="0"/></radialGradient>` +
   `<radialGradient id="rose"><stop offset="0" stop-color="#ff9fa0" stop-opacity=".6"/><stop offset=".6" stop-color="#ffbfa8" stop-opacity=".25"/><stop offset="1" stop-color="#ffbfa8" stop-opacity="0"/></radialGradient>` +
@@ -290,6 +369,9 @@ const DEFS =
   `<radialGradient id="glow"><stop offset="0" stop-color="#ffcf70" stop-opacity=".85"/><stop offset="1" stop-color="#ffcf70" stop-opacity="0"/></radialGradient>` +
   `<filter id="blur" filterUnits="userSpaceOnUse" x="-200" y="-100" width="2000" height="800"><feGaussianBlur stdDeviation="14"/></filter>` +
   `</defs>`
+
+// Градиент волны света нужен только в настроении done
+const WV_DEF = `<defs><radialGradient id="wv"><stop offset="0" stop-color="#d8fff0" stop-opacity=".9"/><stop offset=".5" stop-color="#7ff5c8" stop-opacity=".45"/><stop offset="1" stop-color="#7ff5c8" stop-opacity="0"/></radialGradient></defs>`
 
 const FIREWORKS =
   burst(520, 420, '#f2c230', 0, 14, 80, 'boom') +
@@ -410,7 +492,11 @@ const cache = new Map<string, string>()
 
 export function sceneSvg(mood: SceneMood, spark: Spark, snow: Snow = NO_SNOW): string {
   const balls = Math.max(0, Math.min(9, Math.floor(snow.balls)))
-  const key = `${mood}|${spark === null ? '' : `${spark.x},${spark.y},${spark.n}`}|${balls}|${snow.fresh ? 1 : 0}|${snow.scarf ?? ''}|${snow.melt === true ? 1 : 0}|${snow.tree === undefined ? '' : `${Math.min(24, Math.max(0, Math.floor(snow.tree.count)))}${snow.tree.fresh ? 'f' : ''}`}`
+  const treeN = snow.tree === undefined ? 0 : Math.min(24, Math.max(0, Math.floor(snow.tree.count)))
+  const treeFresh = snow.tree?.fresh === true && treeN > 0
+  const calm = snow.calm === true
+  const melt = snow.melt === true
+  const key = `${mood}|${spark === null ? '' : `${spark.x},${spark.y},${spark.n}`}|${balls}|${snow.fresh ? 1 : 0}|${snow.scarf ?? ''}|${melt ? 1 : 0}|${treeN}${treeFresh ? 'f' : ''}|${calm ? 1 : 0}`
   const hit = cache.get(key)
   if (hit !== undefined) return hit
 
@@ -422,18 +508,45 @@ export function sceneSvg(mood: SceneMood, spark: Spark, snow: Snow = NO_SNOW): s
   // Класс яркости: при смене настроения SVG подменяется целиком, поэтому
   // яркое сияние плавно разгорается от прежнего уровня (анимация up)
   const level = mood === 'working' ? ' aur-w' : mood === 'midnight' ? ' aur-m' : ''
+  const freshBall = snow.fresh && !melt && balls > 0
+
+  const still = [treeN >= 24 ? '.tk' : '', treeFresh ? '.ofr' : '', freshBall ? '.spop' : ''].filter(x => x !== '')
+  const reduced = (still.length > 0 ? [`${still.join(',')}{animation:none}`] : []).concat(
+    melt && balls > 0 ? ['.smelt{animation:none;opacity:0}'] : [],
+  )
+  const css = buildCss(
+    [
+      CORE,
+      LIVE,
+      !calm && AURA_ANIM,
+      mood === 'working' && WORKING,
+      mood === 'midnight' && MIDNIGHT,
+      mood === 'done' && DONE,
+      spark !== null && SPARK,
+      mood === 'snowball' && SNOWBALL_CSS,
+      balls > 0 && SNOWMEN_CSS,
+      freshBall && SPOP,
+      melt && balls > 0 && SMELT,
+      treeN > 0 && ORN,
+      treeN >= 12 && TSTAR,
+      treeN >= 24 && TFULL,
+      treeFresh && OFR,
+    ],
+    reduced,
+  )
 
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VW} ${VH}" preserveAspectRatio="xMinYMax slice">` +
     DEFS +
-    `<style>${CSS}</style>` +
+    (mood === 'done' ? WV_DEF : '') +
+    `<style>${css}</style>` +
     SKY +
-    `<g class="aura${level}">${AURORA}${mood === 'done' ? WAVE : ''}</g>` +
+    `<g class="aura${level}">${calm ? AURORA_CALM : AURORA}${mood === 'done' ? WAVE : ''}</g>` +
     MOON +
     LAND +
-    `<g class="aura${level}">${REFLECT}</g>` +
+    `<g class="aura${level}">${calm ? REFLECT_CALM : REFLECT}</g>` +
     FRONT +
-    newYearTree(snow.tree?.count ?? 0, snow.tree?.fresh === true) +
+    newYearTree(treeN, treeFresh) +
     snowmen(snow) +
     (mood === 'midnight' ? FIREWORKS : '') +
     sparkSvg +

@@ -24,11 +24,10 @@ declare module 'claude-code' {
       openedDays: number[]
       outfitId: string
       garlandMode: GarlandMode
-      // поглаживания, сон, термос и подглядывание в поле ввода
+      // поглаживания, сон и термос
       warmth: 0 | 1 | 2
       asleep: boolean
       thermos: boolean
-      peek: boolean
       // снеговики: всего шаров 0..18 и шары фона (не больше 9)
       snowmen: number
       snowBack: number

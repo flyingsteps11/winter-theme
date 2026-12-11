@@ -404,11 +404,11 @@ test('/winter off убирает талисмана и из ячейки, и и�
   await aboveBack.unmount()
 })
 
-test('тема выключена командой: шейдер не показывает талисмана (buddy 0)', async ($, on) => {
+test('тема выключена командой: у шейдера только три значения, талисмана в нем нет', async ($, on) => {
   await december($, on)
   await $.command.run({ command: 'winter', args: 'off' } as never)
   const ui = await $.ui.mount(BACKDROP)
   const node = JSON.parse(JSON.stringify(await ui.find({ type: 'Shader' }))) as { props: { values: Record<string, number> } }
-  expect(node.props.values.buddy).toBe(0)
+  expect(Object.keys(node.props.values).sort()).toEqual(['day', 'energy', 'pulse'])
   await ui.unmount()
 })

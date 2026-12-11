@@ -152,11 +152,11 @@ test('/winter glow on и off: ответы и подсказка без аргу
   expect(sets.length).toBe(1)
 })
 
-test('фон: без снега; работа даёт яркое сияние, ответ одну волну без салюта, потом покой', async ($, on) => {
+test('фон без сияния на GPU: без снега; работа даёт яркое сияние, ответ одну волну без салюта, потом покой', async ($, on) => {
   const sets: unknown[] = []
   engine(on, sets)
   const clock = mock.clock(on, { now: new Date(2026, 11, 11, 12).getTime() })
-  mock.store(on)
+  mock.store(on, { glow: 'off' })
   await start($)
   const ui = await $.ui.mount(BACKDROP)
   const svgOf = async () => JSON.stringify(await ui.find({ type: 'Svg' }))
@@ -309,9 +309,9 @@ async function glowTree(ui: { find: (q: { type: string }) => Promise<unknown> })
   return JSON.stringify(await ui.find({ type: 'Shader' }))
 }
 
-const SIX = ['energy', 'pulse', 'day', 'sad', 'bulbs', 'buddy']
-// талисман ушел из шейдера: sad, bulbs и buddy всегда 0
-const CALM = { energy: 0, pulse: 0, day: 0, sad: 0, bulbs: 0, buddy: 0 }
+// шейдер объявляет ровно три значения; талисмана в нем нет
+const THREE = ['energy', 'pulse', 'day']
+const CALM = { energy: 0, pulse: 0, day: 0 }
 
 async function valuesOf(ui: { find: (q: { type: string }) => Promise<unknown> }) {
   const node = JSON.parse(await glowTree(ui)) as { props: { module: string; values: Record<string, number> } }
@@ -334,12 +334,12 @@ test('сияние включено по умолчанию: шейдер над
   const ui = await $.ui.mount(BACKDROP)
   expect(await ui.find({ type: 'Svg' })).toBeTruthy()
   const values = await valuesOf(ui)
-  expect(Object.keys(values).sort()).toEqual([...SIX].sort())
+  expect(Object.keys(values).sort()).toEqual([...THREE].sort())
   expect(values).toEqual(CALM)
   await ui.unmount()
 })
 
-test('значения шейдера по настроению: сияние меняется, талисмана в шейдере нет (buddy, sad, bulbs всегда 0)', async ($, on) => {
+test('значения шейдера по настроению: сияние меняется, значений только три: energy, pulse, day', async ($, on) => {
   const clock = await december($, on)
   const ui = await $.ui.mount(BACKDROP)
 
@@ -366,7 +366,7 @@ test('значения шейдера по настроению: сияние м
   await ui.unmount()
 })
 
-test('светлая схема: day 1, талисман остается', async ($, on) => {
+test('светлая схема: day 1', async ($, on) => {
   await december($, on)
   const ui = await $.ui.mount({ ...BACKDROP, props: { ...BACKDROP.props, overrideColorScheme: 'light' } })
   expect(await valuesOf(ui)).toEqual({ ...CALM, day: 1 })
@@ -423,4 +423,116 @@ test('чужой фон не трогает', async ($, on) => {
   expect(await ui.find({ type: 'Svg' })).toBeFalsy()
   expect(await ui.find({ type: 'Shader' })).toBeFalsy()
   await ui.unmount()
+})
+
+// ---------- с сиянием на GPU рисунок фона не перезагружается по ходу задачи ----------
+async function distinctSources(ui: { find: (q: { type: string }) => Promise<unknown> }, seen: Set<string>) {
+  const node = (await ui.find({ type: 'Svg' })) as { props?: { source?: string } } | undefined
+  seen.add(node?.props?.source ?? '')
+}
+
+test('сияние на GPU: рисунок один и тот же в покое, при работе и после ответа; настроение только в значениях шейдера', async ($, on) => {
+  const sets: unknown[] = []
+  engine(on, sets)
+  const clock = mock.clock(on, { now: new Date(2026, 11, 11, 12).getTime() })
+  mock.store(on)
+  await start($)
+  const ui = await $.ui.mount(BACKDROP)
+  const seen = new Set<string>()
+  await distinctSources(ui, seen)
+  await $.turn.start({ text: 'x', turnId: 't' })
+  await clock.settle()
+  await distinctSources(ui, seen)
+  const working = JSON.parse(JSON.stringify(await ui.find({ type: 'Shader' }))) as { props: { values: Record<string, number> } }
+  expect(working.props.values).toEqual({ energy: 1, pulse: 0, day: 0 })
+  for (let i = 0; i < 3; i++) await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await clock.settle()
+  await distinctSources(ui, seen)
+  await $.turn.complete(ANSWER)
+  await clock.settle()
+  await distinctSources(ui, seen)
+  const done = JSON.parse(JSON.stringify(await ui.find({ type: 'Shader' }))) as { props: { values: Record<string, number> } }
+  expect(done.props.values).toEqual({ energy: 0, pulse: 1, day: 0 })
+  await clock.advance(5000)
+  await distinctSources(ui, seen)
+  // до ответа и после новой игрушки на елке: не больше двух разных рисунков
+  expect(seen.size).toBeLessThanOrEqual(2)
+  const only = [...seen].join('')
+  expect(only).not.toContain('class="aura aur-w"')
+  expect(only).not.toContain('class="wave"')
+  // занавесы и отражение спокойные: без анимации дыхания
+  expect([...seen].every(x => !x.includes('@keyframes b1') && !x.includes('class="rf"'))).toBe(true)
+  await ui.unmount()
+})
+
+test('сияние на GPU: прерванная задача не меняет рисунок ни разу; при полной елке ответ тоже', async ($, on) => {
+  const sets: unknown[] = []
+  engine(on, sets)
+  const clock = mock.clock(on, { now: new Date(2026, 11, 11, 12).getTime() })
+  mock.store(on, { tree: 30 })
+  await start($)
+  const ui = await $.ui.mount(BACKDROP)
+  const seen = new Set<string>()
+  await distinctSources(ui, seen)
+  await $.turn.start({ text: 'x', turnId: 't' })
+  await $.turn.complete({ ...ANSWER, isAborted: true, reason: 'aborted' } as never)
+  await clock.settle()
+  await distinctSources(ui, seen)
+  await $.turn.start({ text: 'y', turnId: 't2' })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.turn.complete(ANSWER)
+  await clock.settle()
+  await distinctSources(ui, seen)
+  await clock.advance(6000)
+  await distinctSources(ui, seen)
+  expect(seen.size).toBe(1)
+  await ui.unmount()
+})
+
+test('без сияния на GPU настроения остаются в рисунке: работа, волна, покой', async ($, on) => {
+  const sets: unknown[] = []
+  engine(on, sets)
+  const clock = mock.clock(on, { now: new Date(2026, 11, 11, 12).getTime() })
+  mock.store(on, { glow: 'off' })
+  await start($)
+  const ui = await $.ui.mount(BACKDROP)
+  const seen = new Set<string>()
+  await distinctSources(ui, seen)
+  await $.turn.start({ text: 'x', turnId: 't' })
+  await clock.settle()
+  await distinctSources(ui, seen)
+  await $.turn.complete(ANSWER)
+  await clock.settle()
+  await distinctSources(ui, seen)
+  await clock.advance(6000)
+  await distinctSources(ui, seen)
+  expect(seen.size).toBeGreaterThanOrEqual(3)
+  expect([...seen].join('')).toContain('@keyframes b1')
+  await ui.unmount()
+})
+
+test('сцена: спокойный вариант без дыхания занавесов, обычный с ним', () => {
+  const calm = sceneSvg('idle', null, { balls: 0, fresh: false, calm: true })
+  const live = sceneSvg('idle', null)
+  expect(calm).not.toContain('@keyframes b1')
+  expect(calm).not.toContain('class="rf"')
+  expect(calm).not.toContain('class="cu')
+  expect(live).toContain('@keyframes b1')
+  expect(live).toContain('class="rf"')
+  expect(calm.length).toBeLessThan(live.length)
+  // остальное то же: звезды, луна, лес, избушка
+  for (const mark of ['class="moon"', 'class="hill"', 'class="near"', 'class="log"']) expect(calm).toContain(mark)
+})
+
+test('звезд мерцает не больше 16, остальные неподвижны', () => {
+  const svg = sceneSvg('idle', null)
+  expect((svg.match(/class="st tw /g) ?? []).length).toBe(16)
+  expect(svg).toContain('class="sq"')
+})
+
+test('сцена стала короче: в любом настроении с 9 шарами и елкой не больше 38000 знаков', () => {
+  for (const mood of ['idle', 'working', 'done', 'midnight', 'snowball'] as SceneMood[]) {
+    const svg = sceneSvg(mood, null, { balls: 9, fresh: true, scarf: '#d9a520', tree: { count: 24, fresh: true } })
+    expect(svg.length).toBeLessThan(38000)
+  }
 })

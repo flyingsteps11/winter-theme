@@ -40,9 +40,6 @@ function engine(on: On) {
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   on('tool.call', () => toolAnswer as never)
-  on('prompt.edit', (_, e) => ({ text: e.text, cursor: e.cursor }) as never)
-  on('prompt.change', () => ({}) as never)
-  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
   on('ui.render', ($, e) => {
     const { Box } = $.ui.resolve(e)
     return <Box />
@@ -306,28 +303,11 @@ test('термос не появляется у задачи субагента'
   await ui.unmount()
 })
 
-// ---------- подглядывание ----------
-test('подглядывание: пока в поле ввода больше 80 знаков, состояние меняется только на пороге', async ($, on) => {
-  await setup($, on)
-  const ui = await $.ui.mount(ABOVE)
-  const edit = (text: string) =>
-    (($.prompt as unknown) as { edit: (a: unknown) => Promise<unknown> }).edit({ origin: { kind: 'person' }, text, cursor: text.length, start: text.length, end: text.length, inputText: 'x' })
-  await edit('x'.repeat(50))
-  expect(await mascot(ui)).toBe(svg('none', 0))
-  await edit('x'.repeat(81))
-  expect(await mascot(ui)).toBe(svg('none', 0, { peek: true }))
-  await edit('x'.repeat(120))
-  expect(await mascot(ui)).toBe(svg('none', 0, { peek: true }))
-  await $.prompt.submit({ text: 'x'.repeat(120) } as never)
-  expect(await mascot(ui)).toBe(svg('none', 0))
-  await ui.unmount()
-})
-
 // ---------- елка ----------
 const orn = (s: string) => (s.match(/class=\\"o[0-4]/g) ?? []).length
 
-test('елка: каждый ответ вешает игрушку в той же перерисовке фона, что и волна света', async ($, on) => {
-  const clock = await setup($, on, { store: { tree: 4 } })
+test('елка: каждый ответ вешает игрушку в той же перерисовке фона, что и волна света (сияние выключено)', async ($, on) => {
+  const clock = await setup($, on, { store: { tree: 4, glow: 'off' } })
   const back = await $.ui.mount(BACKDROP)
   expect(orn(await backdropSvg(back))).toBe(4)
   for (let n = 5; n <= 7; n++) {

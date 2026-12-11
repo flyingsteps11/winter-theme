@@ -232,7 +232,7 @@ test('«Сияние» переключает шейдер и подпись, к
 })
 
 test('«Салют» и «Волна» ставят сцену на время; пока идет одна, вторая игнорируется', async ($, on) => {
-  const clock = await setup($, on)
+  const clock = await setup($, on, { store: { glow: 'off' } })
   const ui = await $.ui.mount(ABOVE)
   const back = await $.ui.mount(BACKDROP)
   await ui.press({ key: 'controls' })
@@ -329,7 +329,7 @@ test('открытый день сохраняется между сессиям
 
 test('подарок-эффект запускает сцену, подарок-реплика ложится в облачко', async ($, on) => {
   // идем по дням с 1 декабря, по одному подарку в день
-  const clock = await setup($, on, { now: new Date(2026, 11, 1, 12) })
+  const clock = await setup($, on, { now: new Date(2026, 11, 1, 12), store: { glow: 'off' } })
   const back = await $.ui.mount(BACKDROP)
   const upto = GIFTS.filter(g => g.day <= 10)
   expect(upto.find(g => g.kind === 'effect')).toBeTruthy()

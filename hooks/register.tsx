@@ -233,16 +233,21 @@ const buddyFlip = atom({ plugin: 'winter-theme', key: 'buddyFlip' } as const, fa
 // шары фона min(всего, 9): фон читает только их, поэтому шары плашки его не перерисовывают
 const snowmen = atom({ plugin: 'winter-theme', key: 'snowmen' } as const, 0)
 const snowBack = atom({ plugin: 'winter-theme', key: 'snowBack' } as const, 0)
-// тепло от поглаживаний, сон, термос и подглядывание
+// тепло от поглаживаний, сон и термос
 const warmth = atom({ plugin: 'winter-theme', key: 'warmth' } as const, 0 as 0 | 1 | 2)
 const asleep = atom({ plugin: 'winter-theme', key: 'asleep' } as const, false)
 const thermos = atom({ plugin: 'winter-theme', key: 'thermos' } as const, false)
-const peek = atom({ plugin: 'winter-theme', key: 'peek' } as const, false)
 const meltTick = atom({ plugin: 'winter-theme', key: 'meltTick' } as const, 0)
 const garlandMode = atom({ plugin: 'winter-theme', key: 'garlandMode' } as const, DEFAULT_GARLAND as GarlandMode)
 
 // ---------- даты: тема живет с 1 декабря по Старый Новый год ----------
 type Mode = 'auto' | 'on' | 'off'
+
+// Метка дня: индекс дня сезона и подпись отсчета. Меняется раз в сутки.
+async function dayKeyNow($: EngineInterface): Promise<string> {
+  const now = new Date(await $.clock.now())
+  return `${dayIndex(now) ?? ''}|${countdownPhrase(now)}`
+}
 
 function inSeason(now: Date): boolean {
   const m = now.getMonth()
@@ -252,6 +257,7 @@ function inSeason(now: Date): boolean {
 
 let calmTimer: Timer | undefined
 let dayTimer: Timer | undefined
+let dayKey = ''
 let midnightTimer: Timer | undefined
 let isOn = false
 
@@ -260,13 +266,19 @@ async function readMode($: EngineInterface): Promise<Mode> {
   return v === 'on' || v === 'off' ? v : 'auto'
 }
 
-// Звук мод может только отдать теме или не отдать: громкость и кнопка динамика у приложения
-async function readSound($: EngineInterface): Promise<boolean> {
-  return ($.store.get('sound').catch(() => undefined) as Promise<unknown>).then(v => v !== 'off')
+// Флаги сияния и звука живут в памяти: читаются из хранилища один раз при запуске и
+// меняются кнопками панели и командой /winter glow. Отрисовка в хранилище не ходит.
+let glowOn = true // сияние включено, пока в хранилище не 'off'
+let soundOn = true // звук отдается теме, пока в хранилище не 'off'
+
+async function loadFlags($: EngineInterface) {
+  glowOn = (await $.store.get('glow').catch(() => undefined)) !== 'off'
+  soundOn = (await $.store.get('sound').catch(() => undefined)) !== 'off'
 }
 
-async function lookFor($: EngineInterface): Promise<ThemeSetArgs> {
-  if (await readSound($)) return LOOK
+// Звук мод может только отдать теме или не отдать: громкость и кнопка динамика у приложения
+async function lookFor(_$: EngineInterface): Promise<ThemeSetArgs> {
+  if (soundOn) return LOOK
   return { colors: LOOK.colors, backdrop: LOOK.backdrop, style: LOOK.style }
 }
 
@@ -445,7 +457,6 @@ const SLEEP_MS = 4 * 60 * 1000 // тишина в плашке до сна
 const THERMOS_MS = 5 * 60 * 1000 // задача идет так долго: достает термос
 const OUCH_GAP_MS = 8000 // не чаще раза в 8 секунд
 const REACT_MS = 4000
-const PEEK_LEN = 80 // подглядывает, пока в поле ввода длиннее этого
 const TREE_FRESH_MS = 3000 // новая игрушка появляется только при перерисовке рядом с ответом
 
 let pressTimes: number[] = []
@@ -454,9 +465,9 @@ let sleepTimer: Timer | undefined
 let thermosTimer: Timer | undefined
 let pressActUntil = -1e12
 let lastOuchAt = -1e12
-let peekOn = false
 let treeCount = 0
 let treeFreshAt = -1e12
+let treeFreshOn = false // метка новой игрушки держится до следующего ответа или перезапуска
 
 const CHEER_LINES = ['Тесты зеленые!', 'Все прошло, ура!', 'Зеленое! Люблю зеленое.', 'Тесты проходят!'] as const
 const RED_LINES = ['Тесты красные. Починим.', 'Упало. Разберемся.', 'Красное. Но мы его победим.', 'Тесты упали, бывает.'] as const
@@ -567,12 +578,6 @@ async function reactToTool($: EngineInterface, command: string, outcome: 'ok' | 
   }
 }
 
-function setPeek($: EngineInterface, on: boolean) {
-  if (peekOn === on) return
-  peekOn = on
-  quiet(() => update($, peek, () => on))
-}
-
 // Число завершенных ответов для елки: целое не меньше нуля, порча дает 0
 export function parseTree(v: unknown): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) return 0
@@ -620,12 +625,26 @@ export function parseSnowmen(v: unknown): number {
   return Math.max(0, Math.min(18, Math.floor(v)))
 }
 
+// Списки открытых нарядов и гирлянд пересчитываются только когда меняется набор открытых дней
+let unlockKey = ''
+let outfitList: Outfit[] = [DEFAULT_OUTFIT]
+let garlandList: GarlandMode[] = [DEFAULT_GARLAND]
+function unlocked(opened: readonly number[]) {
+  const key = opened.join(',')
+  if (key !== unlockKey) {
+    unlockKey = key
+    outfitList = unlockedOutfits(opened)
+    garlandList = unlockedGarlands(opened)
+  }
+  return { outfits: outfitList, garlands: garlandList }
+}
+
 function currentOutfit(opened: readonly number[], id: string): Outfit {
-  return unlockedOutfits(opened).find(o => o.id === id) ?? DEFAULT_OUTFIT
+  return unlocked(opened).outfits.find(o => o.id === id) ?? DEFAULT_OUTFIT
 }
 
 function currentGarland(opened: readonly number[], g: GarlandMode): GarlandMode {
-  return unlockedGarlands(opened).includes(g) ? g : DEFAULT_GARLAND
+  return unlocked(opened).garlands.includes(g) ? g : DEFAULT_GARLAND
 }
 
 function isGarland(v: unknown): v is GarlandMode {
@@ -687,12 +706,11 @@ async function resetBand($: EngineInterface) {
     thermosTimer?.cancel()
     pressActUntil = -1e12
     lastOuchAt = -1e12
-    peekOn = false
     treeFreshAt = -1e12
+    treeFreshOn = false
     await update($, warmth, () => 0 as 0 | 1 | 2)
     await update($, asleep, () => false)
     await update($, thermos, () => false)
-    await update($, peek, () => false)
     meltAt = -1e12
     meltTimer?.cancel()
     await loadSaved($)
@@ -818,7 +836,7 @@ async function pressGift($: EngineInterface) {
 
 async function cycleOutfit($: EngineInterface) {
   const opened = await read($, openedDays)
-  const list = unlockedOutfits(opened)
+  const list = unlocked(opened).outfits
   const cur = await read($, outfitId)
   const i = list.findIndex(o => o.id === cur)
   const next = list[(i + 1) % list.length] ?? DEFAULT_OUTFIT
@@ -828,7 +846,7 @@ async function cycleOutfit($: EngineInterface) {
 
 async function cycleGarland($: EngineInterface) {
   const opened = await read($, openedDays)
-  const list = unlockedGarlands(opened)
+  const list = unlocked(opened).garlands
   const cur = await read($, garlandMode)
   const i = list.indexOf(cur)
   const next = list[(i + 1) % list.length] ?? DEFAULT_GARLAND
@@ -837,14 +855,14 @@ async function cycleGarland($: EngineInterface) {
 }
 
 async function toggleGlow($: EngineInterface) {
-  const on = await readGlow($)
-  await $.store.set('glow', on ? 'off' : 'on')
+  glowOn = !glowOn
+  await $.store.set('glow', glowOn ? 'on' : 'off')
   $.ui.invalidate('ui.render')
 }
 
 async function toggleSound($: EngineInterface) {
-  const on = await readSound($)
-  await $.store.set('sound', on ? 'off' : 'on')
+  soundOn = !soundOn
+  await $.store.set('sound', soundOn ? 'on' : 'off')
   if (isOn) {
     const look = await lookFor($)
     await $.theme.set(look).catch(() => undefined)
@@ -894,11 +912,6 @@ const USAGE =
   'Северное сияние на видеокарте: /winter glow on (по умолчанию включено) или /winter glow off (простой фон без шейдера). ' +
   'Талисман над полем ввода от сияния не зависит. Неизвестную цветовую схему шейдер считает темной.'
 
-// Сияние включено всегда, кроме явного 'off'
-async function readGlow($: EngineInterface): Promise<boolean> {
-  return (await $.store.get('glow').catch(() => undefined)) !== 'off'
-}
-
 // Запасной талисман там, где нет Svg (терминал): обычные символы, ширина 11 колонок
 const FALLBACK_COLUMNS = 11
 const SPARK_COLOR: Record<BuddyMood, string> = { idle: '#e58a66', working: '#ffd27a', done: '#ffd27a', oops: '#8a8f98' }
@@ -913,6 +926,7 @@ const BUDDY_ALT: Record<BuddyMood, string> = {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    await loadFlags($)
     await update($, mood, () => 'idle' as SceneMood).catch(() => undefined)
     await $.command
       .register({ name: 'winter', description:
@@ -921,11 +935,17 @@ export const register: Register = on => {
     await apply($, false).catch(() => undefined)
     await armMidnight($).catch(() => undefined)
     dayTimer?.cancel()
+    dayKey = await dayKeyNow($)
     dayTimer = $.clock.every(60 * 60 * 1000, () => {
       void apply($, false).catch(() => undefined)
       void armMidnight($).catch(() => undefined)
-      // раз в час перерисовка: с новым днем появляется новый подарок и меняется отсчет
-      $.ui.invalidate('ui.render')
+      // перерисовка только если сменился день сезона или подпись отсчета
+      void dayKeyNow($).then(k => {
+        if (k !== dayKey) {
+          dayKey = k
+          $.ui.invalidate('ui.render')
+        }
+      })
     })
     // талисман начинает с чистого листа
     await resetBuddy($)
@@ -941,6 +961,7 @@ export const register: Register = on => {
       if (v !== 'on' && v !== 'off') {
         return { text: 'Северное сияние на видеокарте: /winter glow on или /winter glow off (простой фон).' }
       }
+      glowOn = v === 'on'
       await $.store.set('glow', v)
       $.ui.invalidate('ui.render')
       return { text: v === 'on' ? 'Сияние на видеокарте включено.' : 'Сияние на видеокарте выключено: простой фон.' }
@@ -987,6 +1008,7 @@ export const register: Register = on => {
         if (isOn) {
           treeCount += 1
           treeFreshAt = await $.clock.now()
+          treeFreshOn = true
           quiet(() => $.store.set('tree', treeCount))
         }
         showMood($, 'done', 4500)
@@ -1026,22 +1048,6 @@ export const register: Register = on => {
       quiet(() => reactToTool($, command, toolOutcome(result)))
     }
     return result
-  })
-
-  // Подглядывание: пока в поле ввода больше 80 знаков. Состояние меняется только при
-  // пересечении порога, а не на каждое нажатие клавиши.
-  on('prompt.edit', async ($, e, next) => {
-    const result = await next(e)
-    if (isOn) setPeek($, ((result as { text?: unknown }).text as string | undefined ?? '').length > PEEK_LEN)
-    return result
-  })
-  on('prompt.change', async ($, e, next) => {
-    if (isOn) setPeek($, e.text.length > PEEK_LEN)
-    return next(e)
-  })
-  on('prompt.submit', async ($, e, next) => {
-    setPeek($, false)
-    return next(e)
   })
 
   // Терминал: талисман вместо стандартного логотипа
@@ -1087,8 +1093,7 @@ export const register: Register = on => {
       const warm = await read($, warmth)
       const sleeping = await read($, asleep)
       const hasThermos = await read($, thermos)
-      const peeking = await read($, peek)
-      const source = buddySvg({ mood: m, tools, outfit, garland, act, nonce, flip, warmth: warm, sleep: sleeping, thermos: hasThermos, peek: peeking })
+      const source = buddySvg({ mood: m, tools, outfit, garland, act, nonce, flip, warmth: warm, sleep: sleeping, thermos: hasThermos })
 
       if (e.surface !== 'desktop') {
         const { Box, Svg } = $.ui.resolve(e)
@@ -1123,8 +1128,6 @@ export const register: Register = on => {
       const panelCols = BAND_WIDTH.group + (realBalls > 0 ? BAND_WIDTH.reset : 0)
       const showSnowmen =
         fit.snowmen && !(show.group && BAND_WIDTH.buddy + 1 + panelCols + bandCount * (BAND_WIDTH.snowman + 1) > e.props.bodyColumns)
-      const glowOn = show.group ? await readGlow($) : true
-      const soundOn = show.group ? await readSound($) : true
 
       return (
         <Box justifyContent="space-between" alignItems="flex-end" paddingRight={2}>
@@ -1244,20 +1247,31 @@ export const register: Register = on => {
     const scarf = balls > 3 ? currentOutfit(await read($, openedDays), await read($, outfitId)).scarf : undefined
 
     // Елка: счетчик ответов лежит в обычной переменной и попадает в рисунок вместе со сменой
-    // настроения на done, поэтому за ответ фон перерисовывается один раз
-    const tree = { count: treeCount, fresh: backNow - treeFreshAt < TREE_FRESH_MS }
+    // настроения на done, поэтому за ответ фон перерисовывается один раз. Появление новой
+    // игрушки помечается только пока игрушка действительно нарисована (при 25-м ответе и
+    // дальше рисунок не меняется). С сиянием метка держится до следующего ответа, чтобы
+    // рисунок не менялся второй раз, когда настроение вернется в покой.
+    const useGlow = 'Shader' in elements && glowOn
+    const newOrnament = treeCount >= 1 && treeCount <= 24
+    const treeIsFresh = newOrnament && (useGlow ? treeFreshOn : backNow - treeFreshAt < TREE_FRESH_MS)
+    const tree = { count: treeCount, fresh: treeIsFresh }
+
+    // С сиянием на GPU рисунок один и тот же в покое, при работе и после ответа: сияние
+    // и волну света дает шейдер, который приложение плавно меняет без перезагрузки рисунка.
+    // Свой рисунок меняют только салют и снежок (редкие эффекты) и появление игрушек и шаров.
+    const calm = useGlow
+    const svgMood: SceneMood = useGlow && m !== 'midnight' && m !== 'snowball' ? 'idle' : m
     const svg = (
       <Svg
-        source={sceneSvg(m, null, melt ? { balls, fresh, scarf, melt, tree } : { balls, fresh, scarf, tree })}
+        source={sceneSvg(svgMood, null, melt ? { balls, fresh, scarf, melt, tree, calm } : { balls, fresh, scarf, tree, calm })}
         alt="Зимняя ночь: ельник, северное сияние над избушкой с теплым окном и луна над лесом"
       />
     )
 
     // Шейдер рисует только сияние и включен, пока не сказано /winter glow off.
     // Цветовую схему событие дает лишь через overrideColorScheme, а мы ее не задаем:
-    // неизвестная схема считается темной. Талисмана в шейдере нет: полупрозрачные
-    // панели приложения размывают фон у поля ввода, талисман живет в AbovePrompt.
-    if (!('Shader' in elements) || !(await readGlow($))) {
+    // неизвестная схема считается темной. Значения только energy, pulse и day.
+    if (!useGlow || !('Shader' in elements)) {
       return svg
     }
     const { Shader } = elements
@@ -1268,9 +1282,6 @@ export const register: Register = on => {
           energy: m === 'working' || m === 'midnight' ? 1 : 0,
           pulse: m === 'done' ? 1 : 0,
           day: e.props.overrideColorScheme === 'light' ? 1 : 0,
-          sad: 0,
-          bulbs: 0,
-          buddy: 0,
         }}
       >
         {svg}
